@@ -278,11 +278,11 @@ function CheckoutContent() {
     promoDiscount,
   })
 
-  // Cash pickup orders never touch Stripe, so they must not reserve a payment
-  // for it. Without this check a cash order still created a PaymentIntent —
-  // pickup defaults to card, so one was raised before the customer had even
-  // chosen how to pay, and it sat in Stripe as Incomplete forever along with a
-  // pending_orders row the webhook could later have turned into a duplicate.
+  // Every order is paid by card now, so this only waits for a total and, on
+  // delivery, a quoted address. It also stops an intent being raised before
+  // there is anything to charge for — those sat in Stripe as Incomplete
+  // forever, each with a pending_orders row the webhook could later have
+  // turned into a duplicate.
   const readyToPay =
     orderData.paymentMethod === 'card' &&
     total > 0 && (orderData.orderType !== 'delivery' || (!!quoteAddress && !quoteError && !quoting))
@@ -564,118 +564,6 @@ function CheckoutContent() {
     }
   }
 
-  const handleCashOrder = async () => {
-    setProcessing(true)
-    
-    try {
-      // Validate required fields
-      if (!orderData.customerInfo.name || !orderData.customerInfo.phone) {
-        toast({
-          variant: 'destructive',
-          title: 'Missing Information',
-          description: 'Please fill in all required customer information'
-        })
-        return
-      }
-      
-      if (orderData.orderType === 'delivery' && !orderData.deliveryAddress) {
-        toast({
-          variant: 'destructive',
-          title: 'Missing Address',
-          description: 'Please provide a delivery address'
-        })
-        return
-      }
-      
-      if (!orderData.deliveryTime) {
-        toast({
-          variant: 'destructive',
-          title: 'Missing Time Selection',
-          description: 'Please select a preferred delivery/pickup time'
-        })
-        return
-      }
-
-      // Re-validates items/prices/promo server-side; the order that gets
-      // fulfilled and emailed is built from this response, not raw cart state.
-      const validated = await createValidatedOrder()
-
-      const orderPayload = {
-        orderNumber: validated.orderNumber,
-        userId: user?.uid || '',
-        customerInfo: orderData.customerInfo,
-        items: validated.items,
-        orderType: orderData.orderType,
-        deliveryAddress: orderData.deliveryAddress,
-        deliveryTime: orderData.deliveryTime,
-        subtotal: validated.subtotal,
-        deliveryFee: validated.deliveryFee,
-        tax: validated.tax,
-        total: validated.total,
-        paymentMethod: orderData.paymentMethod,
-        status: 'confirmed' as const
-      }
-
-      await orderService.createOrder(orderPayload)
-
-      // Send confirmation email
-      try {
-        await fetch('/api/send-email', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(await getAuthHeaders()) },
-          body: JSON.stringify({
-            type: 'confirmation',
-            orderData: {
-              customerEmail: orderData.customerInfo.email,
-              customerName: orderData.customerInfo.name,
-              orderNumber: orderPayload.orderNumber,
-              orderType: orderData.orderType,
-              items: validated.items.map(item => ({
-                name: item.name,
-                quantity: item.quantity,
-                price: item.price,
-                modifiers: item.modifiers,
-                notes: item.notes
-              })),
-              subtotal: validated.subtotal,
-              deliveryFee: validated.deliveryFee,
-              tax: validated.tax,
-              total: validated.total,
-              deliveryAddress: orderData.deliveryAddress,
-              status: 'confirmed'
-            }
-          })
-        })
-      } catch (emailError) {
-        console.error('Failed to send confirmation email:', emailError)
-      }
-
-      // Send confirmation notification
-      if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('Order Confirmed!', {
-          body: `Your order #${orderPayload.orderNumber} has been confirmed. We're preparing your delicious meal!`,
-          icon: '/assets/images/logo.png'
-        })
-      }
-
-      // Clear cart and redirect
-      localStorage.removeItem('cart')
-      localStorage.removeItem('orderType')
-      localStorage.removeItem('deliveryAddress')
-
-      router.push('/order-confirmation')
-    } catch (error) {
-      console.error('Order failed:', error)
-      toast({
-        variant: 'destructive',
-        title: 'Order Failed',
-        description: error instanceof Error ? error.message : 'Order failed. Please try again.'
-      })
-    } finally {
-      setProcessing(false)
-    }
-  }
-
   if (loading) {
     return (
       <div className="min-h-screen bg-sand-100 flex items-center justify-center">
@@ -892,7 +780,7 @@ function CheckoutContent() {
                 />
               </div>
               
-              <div className={`grid ${orderData.orderType === 'delivery' ? 'grid-cols-1' : 'grid-cols-2'} gap-4 mb-6`}>
+              <div className="grid grid-cols-1 gap-4 mb-6">
                 <button
                   type="button"
                   onClick={() => setOrderData(prev => ({ ...prev, paymentMethod: 'card' }))}
@@ -906,27 +794,13 @@ function CheckoutContent() {
                   <div className="font-bold text-ink">Card Payment</div>
                   <div className="text-xs text-sand-700 mt-1">Credit, Debit, Amazon Pay, Klarna & more</div>
                 </button>
-                {/* Cash is pickup-only: an Uber courier cannot take money at
-                    the door, so a cash delivery would be handed over unpaid. */}
-                {orderData.orderType === 'pickup' && (
-                  <button
-                    type="button"
-                    onClick={() => setOrderData(prev => ({ ...prev, paymentMethod: 'cash' }))}
-                    className={`p-4 rounded-card border-2 transition-all ${
-                      orderData.paymentMethod === 'cash'
-                        ? 'border-gold bg-sand-100'
-                        : 'border-gold-300 hover:border-gold-300 bg-white'
-                    }`}
-                  >
-                    <div className="w-6 h-6 mx-auto mb-2 text-gold font-bold text-lg">$</div>
-                    <div className="font-bold text-ink">Cash Payment</div>
-                    <div className="text-xs text-sand-700 mt-1">Pay at the counter</div>
-                  </button>
-                )}
+                {/* Cash was removed on 2026-10-16: of seven cash pickup
+                    orders, not one was collected, while the kitchen had
+                    cooked every one of them. Paying up front is what makes
+                    someone turn up. */}
               </div>
 
-              {orderData.paymentMethod === 'card' ? (
-                clientSecret ? (
+              {clientSecret ? (
                   <Elements stripe={stripePromise} options={{ clientSecret }}>
                     <StripePaymentForm
                       onPaymentSuccess={handlePaymentSuccess}
@@ -939,9 +813,7 @@ function CheckoutContent() {
                     <p className="text-clay font-semibold text-sm mb-1">Payment unavailable</p>
                     <p className="text-sand-700 text-sm">{paymentError}</p>
                     <p className="text-sand-500 text-xs mt-2">
-                      {orderData.orderType === 'pickup'
-                        ? 'You can still place this order and pay cash at the counter.'
-                        : 'Please try again, or switch to pickup to pay cash.'}
+                      Please try again in a moment.
                     </p>
                   </div>
                 ) : !readyToPay ? (
@@ -961,26 +833,7 @@ function CheckoutContent() {
                   </div>
                 ) : (
                   <div className="text-center py-4 text-sand-700 text-sm">Loading payment form…</div>
-                )
-              ) : (
-                <button
-                  onClick={handleCashOrder}
-                  disabled={processing || !orderData.customerInfo.name || !orderData.customerInfo.phone || (orderData.orderType === 'delivery' && !orderData.deliveryAddress)}
-                  className="w-full bg-gold text-white py-4 rounded-card font-bold text-lg hover:bg-gold-600 transition-all shadow-card disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none flex items-center justify-center gap-2"
-                >
-                  {processing ? (
-                    <>
-                      <div className="animate-spin rounded-full h-5 w-5 border-t-2 border-white"></div>
-                      Processing...
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="w-5 h-5" />
-                      Place Order (Cash)
-                    </>
-                  )}
-                </button>
-              )}
+                )}
             </div>
           </div>
 

@@ -45,13 +45,13 @@ export async function POST(request: NextRequest) {
     if (paymentMethod !== 'card' && paymentMethod !== 'cash') {
       return NextResponse.json({ error: 'Invalid payment method' }, { status: 400 })
     }
-    // Deliveries go out with an Uber Direct courier, and couriers do not
-    // collect cash. A cash delivery order would be cooked, dispatched and
-    // handed over with nobody ever taking the money. Checkout hides the
-    // option, but that is presentation — this is the check that holds.
-    if (orderType === 'delivery' && paymentMethod === 'cash') {
+    // Cash is no longer accepted at all. Couriers never took it, and of the
+    // seven cash pickup orders placed before this, not one was collected —
+    // the kitchen cooked every one. Checkout no longer offers it; this is the
+    // check that holds when an old tab or a stale app posts one anyway.
+    if (paymentMethod !== 'card') {
       return NextResponse.json(
-        { error: 'Delivery orders must be paid by card. Choose pickup to pay cash.' },
+        { error: 'Orders are paid by card. Cash at the counter is no longer available.' },
         { status: 400 }
       )
     }
@@ -242,11 +242,6 @@ export async function POST(request: NextRequest) {
         minute: '2-digit'
       }).format(new Date(scheduledFor))
       cloverNoteParts.push(`SCHEDULED FOR ${when}`)
-    }
-    // Clover shows the order as open when it is unpaid, but the amount still
-    // to collect is worth spelling out on the ticket.
-    if (paymentMethod === 'cash') {
-      cloverNoteParts.push(`COLLECT $${totals.total.toFixed(2)} CASH`)
     }
     const cloverNote = cloverNoteParts.length ? cloverNoteParts.join(' · ') : undefined
 
