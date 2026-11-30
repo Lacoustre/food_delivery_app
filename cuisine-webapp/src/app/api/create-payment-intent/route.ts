@@ -185,6 +185,28 @@ export async function POST(request: NextRequest) {
         process.env.SUPABASE_SERVICE_ROLE_KEY!,
         { auth: { persistSession: false } }
       )
+      // pending_orders.user_id references profiles(id). A customer who
+      // confirmed their email by clicking the link was signed in without ever
+      // going through the login form, which is where the browser used to
+      // create that row — so they arrived here with none, the insert below
+      // failed with 23503, and their payment was refused however many times
+      // they tried. Migration 68 creates the row on signup; this makes sure a
+      // missing one can never again cost an order.
+      const { error: profileError } = await admin.from('profiles').upsert(
+        {
+          id: caller.uid,
+          name: caller.name || caller.email?.split('@')[0] || 'Customer',
+          email: caller.email,
+          role: 'customer'
+        },
+        { onConflict: 'id', ignoreDuplicates: true }
+      )
+      if (profileError) {
+        // Not fatal on its own: the row may well exist already and simply be
+        // unwritable (profiles.email is unique). Let the insert below decide.
+        console.error('Could not ensure the profile row before payment:', profileError)
+      }
+
       const { error: writeError } = await admin.from('pending_orders').upsert({
         payment_intent_id: paymentIntent.id,
         user_id: caller.uid,
