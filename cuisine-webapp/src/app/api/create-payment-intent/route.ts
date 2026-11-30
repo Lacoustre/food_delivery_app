@@ -151,7 +151,23 @@ export async function POST(request: NextRequest) {
         amount: Math.round(total * 100),
         currency,
         automatic_payment_methods: {
-          enabled: true
+          enabled: true,
+          // Cards and the wallets built on them (Apple Pay, Google Pay, Link)
+          // finish on this page. Cash App Pay, Klarna and the rest send the
+          // customer off to another site and back, which needs a return_url —
+          // without one Stripe refuses the confirmation outright:
+          //   "You must provide a `return_url` when confirming a PaymentIntent
+          //    with the payment method type cashapp."
+          // and the customer simply cannot pay.
+          //
+          // A return_url is not enough on its own either: checkout calls
+          // /api/create-order immediately after confirmPayment, in this tab.
+          // A customer sent away and returned lands on a fresh page that never
+          // runs that step, so the order would exist only once the Stripe
+          // webhook rescued it — no confirmation screen, no immediate receipt.
+          //
+          // The restaurant takes card only, so offer only what completes here.
+          allow_redirects: 'never'
         },
         metadata: { supabase_user_id: caller.uid }
       })
