@@ -44,10 +44,12 @@ interface OrderData {
   deliveryTime?: string
 }
 
-const StripePaymentForm = ({ onPaymentSuccess, total, processing }: {
+const StripePaymentForm = ({ onPaymentSuccess, total, processing, validateBeforePay }: {
   onPaymentSuccess: (paymentIntentId: string) => void
   total: number
   processing: boolean
+  /** Returns a message if the order is not ready to be paid for, else null. */
+  validateBeforePay: () => string | null
 }) => {
   const stripe = useStripe()
   const elements = useElements()
@@ -61,6 +63,16 @@ const StripePaymentForm = ({ onPaymentSuccess, total, processing }: {
 
     setIsProcessing(true)
     setError(null)
+
+    // Everything the order needs must be present BEFORE the card is charged.
+    // These checks used to run afterwards, so a customer missing a phone
+    // number was charged and then told their order had failed.
+    const notReady = validateBeforePay()
+    if (notReady) {
+      setError(notReady)
+      setIsProcessing(false)
+      return
+    }
 
     try {
       const { error: submitError } = await elements.submit()
@@ -450,33 +462,9 @@ function CheckoutContent() {
     setProcessing(true)
     
     try {
-      // Validate required fields
-      if (!orderData.customerInfo.name || !orderData.customerInfo.phone) {
-        toast({
-          variant: 'destructive',
-          title: 'Missing Information',
-          description: 'Please fill in all required customer information'
-        })
-        return
-      }
-      
-      if (orderData.orderType === 'delivery' && !orderData.deliveryAddress) {
-        toast({
-          variant: 'destructive',
-          title: 'Missing Address',
-          description: 'Please provide a delivery address'
-        })
-        return
-      }
-      
-      if (!orderData.deliveryTime) {
-        toast({
-          variant: 'destructive',
-          title: 'Missing Time Selection',
-          description: 'Please select a preferred delivery/pickup time'
-        })
-        return
-      }
+      // The card has already been charged by the time this runs, so there is
+      // nothing here that may abandon the order. The checks that used to live
+      // at this point now run in validateBeforePay(), before the charge.
 
       // Re-validates items/prices/promo server-side; the order that gets
       // fulfilled and emailed is built from this response, not raw cart state.
@@ -553,15 +541,54 @@ function CheckoutContent() {
         router.push('/order-confirmation')
       }, 2000)
     } catch (error) {
-      console.error('Order failed:', error)
+      // The customer's card has already been charged. Telling them the order
+      // failed invites them to pay a second time — which is exactly what was
+      // happening: people were charged, shown "Order Failed", and paid again
+      // while the kitchen received the first order anyway.
+      //
+      // Nothing is lost when this path runs. create-payment-intent recorded
+      // the priced order in pending_orders before the charge, and the Stripe
+      // webhook builds the order from it when the browser cannot.
+      console.error('Order finalisation failed after a successful charge:', error)
+
+      localStorage.removeItem('cart')
+      localStorage.removeItem('orderType')
+      localStorage.removeItem('deliveryAddress')
+      localStorage.removeItem('checkoutRedirect')
+
       toast({
-        variant: 'destructive',
-        title: 'Order Failed',
-        description: error instanceof Error ? error.message : 'Order failed. Please try again.'
+        title: 'Payment received — do not pay again',
+        description:
+          'Your payment went through and we have your order. If no confirmation email arrives within a few minutes, call us on (860) 805-5121.'
       })
+
+      setPaymentSuccess(true)
+      setTimeout(() => {
+        router.push('/order-confirmation')
+      }, 3000)
     } finally {
       setProcessing(false)
     }
+  }
+
+  /**
+   * Checked before the card is charged, never after.
+   *
+   * These are the details the order needs that the payment form does not
+   * collect. Running them after payment meant a customer could be charged and
+   * then have their order abandoned by the browser.
+   */
+  const validateBeforePay = (): string | null => {
+    if (!orderData.customerInfo.name || !orderData.customerInfo.phone) {
+      return 'Please fill in your name and phone number before paying.'
+    }
+    if (orderData.orderType === 'delivery' && !orderData.deliveryAddress) {
+      return 'Please provide a delivery address before paying.'
+    }
+    if (!orderData.deliveryTime) {
+      return 'Please choose a pickup or delivery time before paying.'
+    }
+    return null
   }
 
   if (loading) {
@@ -804,6 +831,7 @@ function CheckoutContent() {
                   <Elements stripe={stripePromise} options={{ clientSecret }}>
                     <StripePaymentForm
                       onPaymentSuccess={handlePaymentSuccess}
+                      validateBeforePay={validateBeforePay}
                       total={total}
                       processing={processing}
                     />
