@@ -626,7 +626,13 @@ export default function Orders() {
                             }
 
                             const pickupStatuses = ["pending", "confirmed", "preparing", "ready for pickup", "picked up", "completed", "cancelled"];
-                            const deliveryStatuses = ["pending", "confirmed", "preparing", "on the way", "delivered", "completed", "cancelled"];
+                            // "ready for pickup" is what calls the courier: handleStatusChange
+                            // dispatches Uber when a delivery order reaches it. Leaving it out
+                            // of this list meant a delivery order could never reach that status,
+                            // so no courier could ever be sent — order #1099 sat cooked and
+                            // waiting with a quote and no driver. It is the pickup *courier*
+                            // arriving, not the customer, so it is labelled accordingly below.
+                            const deliveryStatuses = ["pending", "confirmed", "preparing", "ready for pickup", "on the way", "delivered", "completed", "cancelled"];
                             const statuses = isPickup ? pickupStatuses : deliveryStatuses;
 
                             return statuses.map((status) => {
@@ -639,9 +645,15 @@ export default function Orders() {
                                 "picked up": "✅ ",
                                 cancelled: "❌ "
                               };
+                              // Same stored value, different meaning to the person reading it:
+                              // on a delivery order this is the button that sends a driver.
+                              const label =
+                                !isPickup && status === "ready for pickup"
+                                  ? "Ready — send courier"
+                                  : statusLabel(status);
                               return (
                                 <option key={status} value={status}>
-                                  {icons[status as keyof typeof icons] || ""}{statusLabel(status)}
+                                  {icons[status as keyof typeof icons] || ""}{label}
                                 </option>
                               );
                             });
@@ -658,8 +670,10 @@ export default function Orders() {
                         >
                           View
                         </button>
-                        {/* Delivery is handled by Uber Direct — dispatched automatically
-                            at order confirmation; couriers are no longer assigned here. */}
+                        {/* Delivery is handled by Uber Direct. The courier is sent when
+                            staff mark the order "Ready — send courier", not at confirmation:
+                            on order #1008 a driver dispatched at payment arrived while the
+                            kitchen was still cooking and the delivery had to be cancelled. */}
                         {order.delivery_provider === "uber_direct" && (
                           order.uber_tracking_url ? (
                             <a
