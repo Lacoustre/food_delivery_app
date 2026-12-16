@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getUberQuote } from '@/lib/uberDirect'
+import { getUberQuote, UberQuoteError } from '@/lib/uberDirect'
 
 /**
  * Delivery fee for display at checkout, straight from Uber.
@@ -28,11 +28,23 @@ export async function POST(request: NextRequest) {
       quoteId: quote.quoteId
     })
   } catch (error) {
-    // Uber returns address_undeliverable for both an address it cannot resolve
-    // and one that is genuinely out of range, so the message has to cover both.
     console.error('quote-delivery failed:', error)
+    // Uber answers address_undeliverable for both an address it cannot resolve
+    // and one that resolved fine and is out of range — but it says which, and
+    // how far. Pass that on: "check the street number and ZIP" is wrong, and
+    // maddening, when the address was right all along.
+    if (error instanceof UberQuoteError) {
+      return NextResponse.json(
+        {
+          error: error.customerMessage,
+          // So checkout can offer the one thing that still works.
+          outOfRange: error.outOfRange
+        },
+        { status: 422 }
+      )
+    }
     return NextResponse.json(
-      { error: 'Check the address includes a street number, town and ZIP. We deliver up to about 10 miles from Vernon.' },
+      { error: 'We could not check delivery for that address. Please try again in a moment.' },
       { status: 422 }
     )
   }

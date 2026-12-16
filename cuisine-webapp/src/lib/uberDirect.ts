@@ -19,6 +19,72 @@ export const RESTAURANT_PICKUP = {
   lng: -72.4978,
 }
 
+/**
+ * A quote Uber refused, with the reason kept intact.
+ *
+ * Uber answers address_undeliverable both for an address it cannot resolve and
+ * for one that resolved perfectly well and is simply too far away — but it
+ * says which in metadata.details, including the actual distance. That was
+ * being thrown away, so checkout told a customer 24 miles out to "check the
+ * address includes a street number, town and ZIP". She checked it, found it
+ * correct, and reported that card payment was broken: the card form only
+ * appears once delivery is quotable, so from her side the payment step simply
+ * never arrived.
+ */
+export class UberQuoteError extends Error {
+  readonly code: string | null
+  /** Miles from the restaurant to the dropoff, when Uber worked it out. */
+  readonly distanceMiles: number | null
+  /** The radius Uber is enforcing on this account. */
+  readonly maxRadiusMiles: number | null
+
+  constructor(raw: string, code: string | null, distanceMiles: number | null, maxRadiusMiles: number | null) {
+    super(raw)
+    this.name = 'UberQuoteError'
+    this.code = code
+    this.distanceMiles = distanceMiles
+    this.maxRadiusMiles = maxRadiusMiles
+  }
+
+  /** The address is fine; it is out of range. Uber only gives a distance then. */
+  get outOfRange(): boolean {
+    return this.distanceMiles !== null
+  }
+
+  /** What a customer should be told, which is the truth in both cases. */
+  get customerMessage(): string {
+    if (this.outOfRange) {
+      const miles = Math.round(this.distanceMiles!)
+      const radius = Math.round(this.maxRadiusMiles ?? 10)
+      return `That address is about ${miles} miles away and we can only deliver within ${radius} miles of Vernon, so no courier will take it. You can still order it for pickup.`
+    }
+    return 'We could not find that address. Check it includes a street number, town and ZIP.'
+  }
+}
+
+// "…(Max Radius: 10.00 miles, Calculated Distance: 24.07 miles)." — the only
+// place Uber says how far away it decided the address was.
+function parseQuoteFailure(status: number, body: string): UberQuoteError {
+  let code: string | null = null
+  let details = ''
+  try {
+    const parsed = JSON.parse(body)
+    code = typeof parsed?.code === 'string' ? parsed.code : null
+    details = typeof parsed?.metadata?.details === 'string' ? parsed.metadata.details : ''
+  } catch {
+    // Not JSON. Fall back to the raw body, which still carries the numbers.
+    details = body
+  }
+  const distance = details.match(/Calculated Distance:\s*([\d.]+)\s*miles/i)
+  const radius = details.match(/Max Radius:\s*([\d.]+)\s*miles/i)
+  return new UberQuoteError(
+    `Uber quote failed: ${status} ${body}`,
+    code,
+    distance ? Number(distance[1]) : null,
+    radius ? Number(radius[1]) : null
+  )
+}
+
 export interface UberQuote {
   quoteId: string
   fee: number // dollars
@@ -147,7 +213,7 @@ export async function getUberQuote(params: {
     body: JSON.stringify(body),
   })
   if (!res.ok) {
-    throw new Error(`Uber quote failed: ${res.status} ${await res.text()}`)
+    throw parseQuoteFailure(res.status, await res.text())
   }
 
   const data = await res.json()

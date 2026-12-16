@@ -5,7 +5,7 @@ import Stripe from 'stripe'
 import { supabase } from '@/lib/supabase'
 import { computeOrderTotals } from '@/lib/pricing'
 import { promotionsService } from '@/lib/promotionsService'
-import { getUberQuote } from '@/lib/uberDirect'
+import { getUberQuote, UberQuoteError } from '@/lib/uberDirect'
 import { getOpenState } from '@/lib/hours'
 import { priceCart, type CartItemInput } from '@/lib/cartPricing'
 
@@ -105,7 +105,12 @@ export async function POST(request: NextRequest) {
       } catch (quoteError) {
         console.error('Uber quote failed:', quoteError)
         return NextResponse.json(
-          { error: 'Check the address includes a street number, town and ZIP. We deliver up to about 10 miles from Vernon.' },
+          {
+            error: quoteError instanceof UberQuoteError
+              ? quoteError.customerMessage
+              : 'We could not arrange delivery to that address. Please try again in a moment.',
+            outOfRange: quoteError instanceof UberQuoteError && quoteError.outOfRange
+          },
           { status: 422 }
         )
       }

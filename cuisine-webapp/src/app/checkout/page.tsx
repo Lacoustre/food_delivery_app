@@ -250,6 +250,10 @@ function CheckoutContent() {
   // before charging.
   const [quotedDeliveryFee, setQuotedDeliveryFee] = useState<number>(0)
   const [quoteError, setQuoteError] = useState<string | null>(null)
+  // Out of Uber's range, as opposed to an address it could not read. Pickup
+  // still works, and saying so is the difference between a lost order and a
+  // customer who drives over.
+  const [quoteOutOfRange, setQuoteOutOfRange] = useState(false)
   const [quoting, setQuoting] = useState(false)
 
   const quoteAddress =
@@ -259,11 +263,13 @@ function CheckoutContent() {
     if (!quoteAddress) {
       setQuotedDeliveryFee(0)
       setQuoteError(null)
+      setQuoteOutOfRange(false)
       return
     }
     let cancelled = false
     setQuoting(true)
     setQuoteError(null)
+    setQuoteOutOfRange(false)
     fetch('/api/quote-delivery', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -275,6 +281,7 @@ function CheckoutContent() {
         if (!res.ok) {
           setQuotedDeliveryFee(0)
           setQuoteError(data.error || 'Delivery is not available to that address.')
+          setQuoteOutOfRange(data.outOfRange === true)
           return
         }
         setQuotedDeliveryFee(data.fee ?? 0)
@@ -761,6 +768,30 @@ function CheckoutContent() {
                     <p className="text-xs text-sand-700 mt-2">
                       💡 Click "Use Current Location" to automatically detect and fill your address
                     </p>
+                    {/* Shown here, under the address it is about. It used to
+                        appear only in the payment card further down, so a
+                        customer whose address was out of range saw the card
+                        form missing and nothing nearby explaining why. */}
+                    {quoting && (
+                      <p className="text-xs text-sand-700 mt-2">Checking delivery for that address…</p>
+                    )}
+                    {quoteError && !quoting && (
+                      <div className="mt-3 rounded-control border border-clay-50 bg-clay-50 p-4">
+                        <p className="text-clay text-sm">{quoteError}</p>
+                        {quoteOutOfRange && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              localStorage.setItem('orderType', 'pickup')
+                              setOrderData(prev => ({ ...prev, orderType: 'pickup', paymentMethod: 'card' }))
+                            }}
+                            className="mt-3 px-4 py-2 text-sm font-bold bg-gold text-white rounded-lg hover:bg-gold-600 transition-colors"
+                          >
+                            Switch to pickup
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                   
                   <div>
