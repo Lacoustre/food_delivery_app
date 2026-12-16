@@ -293,6 +293,19 @@ export default function Settings() {
               onChange={(e) => setSettings(prev => ({ ...prev, deliveryRadius: parseInt(e.target.value) || 0 }))}
               className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             />
+            {/* Raising this number was expected to extend delivery, and does
+                not: Uber enforces its own radius and refuses any address
+                beyond it, measured at 10 road miles on this account in
+                December 2026 (Hartford quotes, Storrs at 12.6 miles does
+                not). This only moves our own pre-check in the cart, so
+                setting it higher than Uber's limit just lets a customer get
+                further before being turned away. Raise it after Uber raises
+                theirs, not before. */}
+            <p className="mt-2 text-xs text-gray-500">
+              Uber enforces its own limit (currently 10 road miles) and refuses
+              anything beyond it. Ask Uber Direct to extend your radius first,
+              then raise this to match.
+            </p>
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Tax Rate (%)</label>
