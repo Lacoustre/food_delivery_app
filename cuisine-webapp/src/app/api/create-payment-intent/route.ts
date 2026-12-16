@@ -207,6 +207,24 @@ export async function POST(request: NextRequest) {
         console.error('Could not ensure the profile row before payment:', profileError)
       }
 
+      // Keep the phone number the customer just typed. Signup never asks for
+      // one, and nothing wrote it back, so profiles.phone was null for every
+      // customer — and checkout, which prefills from the profile and refuses
+      // to take payment without a phone, made each of them type it again on
+      // every order. Only fills a blank one, so a number edited in the
+      // account page is not overwritten by a one-off at checkout.
+      const typedPhone = customerInfo?.phone?.trim()
+      if (typedPhone) {
+        const { error: phoneError } = await admin
+          .from('profiles')
+          .update({ phone: typedPhone })
+          .eq('id', caller.uid)
+          .is('phone', null)
+        if (phoneError) {
+          console.error('Could not save the customer phone number:', phoneError)
+        }
+      }
+
       const { error: writeError } = await admin.from('pending_orders').upsert({
         payment_intent_id: paymentIntent.id,
         user_id: caller.uid,

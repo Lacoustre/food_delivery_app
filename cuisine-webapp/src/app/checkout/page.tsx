@@ -150,7 +150,13 @@ function CheckoutContent() {
   const [orderData, setOrderData] = useState<OrderData>({
     orderType: 'delivery',
     customerInfo: { name: '', email: '', phone: '' },
-    paymentMethod: 'card'
+    paymentMethod: 'card',
+    // Required to pay, but labelled "Preferred" and defaulting to nothing, in
+    // a card well above the Pay button. A customer who scrolled past it hit
+    // "Please choose a pickup or delivery time" on clicking Pay, and reported
+    // that card payment was broken. Nearly everyone wants it as soon as
+    // possible; make that the standing answer rather than a trap.
+    deliveryTime: 'asap'
   })
   
   const { user, userProfile, loading: authLoading } = useAuth()
@@ -295,8 +301,24 @@ function CheckoutContent() {
   // there is anything to charge for — those sat in Stripe as Incomplete
   // forever, each with a pending_orders row the webhook could later have
   // turned into a duplicate.
+  //
+  // It also now requires the details validateBeforePay() asks for. Those were
+  // checked only when the Pay button was pressed, so a customer with no phone
+  // number on file — which is every customer, since signup does not collect
+  // one — saw a full card form, typed their card in, pressed Pay and got a
+  // refusal. Nothing reached Stripe, so from the kitchen's side the attempt
+  // was invisible; from theirs, card payment was broken. Gate the form on
+  // them instead, the way the delivery address is already gated.
+  const missingDetail =
+    !orderData.customerInfo.name || !orderData.customerInfo.phone
+      ? 'Enter your name and phone number to continue.'
+      : !orderData.deliveryTime
+        ? `Choose a ${orderData.orderType === 'delivery' ? 'delivery' : 'pickup'} time to continue.`
+        : null
+
   const readyToPay =
     orderData.paymentMethod === 'card' &&
+    !missingDetail &&
     total > 0 && (orderData.orderType !== 'delivery' || (!!quoteAddress && !quoteError && !quoting))
 
   useEffect(() => {
@@ -742,14 +764,13 @@ function CheckoutContent() {
                   </div>
                   
                   <div>
-                    <label className="block text-sm font-bold text-ink-soft mb-2">Preferred Delivery Time</label>
+                    <label className="block text-sm font-bold text-ink-soft mb-2">Delivery Time *</label>
                     <select
                       value={orderData.deliveryTime || ''}
                       onChange={(e) => setOrderData(prev => ({ ...prev, deliveryTime: e.target.value }))}
                       className="w-full p-4 border-2 border-gold-300 rounded-card focus:ring-4 focus:ring-orange-100 focus:border-gold outline-none bg-white/80 h-14 text-ink font-bold"
                     >
-                      <option value="">Select delivery time</option>
-                      <option value="asap">As soon as possible (30-45 mins)</option>
+                                            <option value="asap">As soon as possible (30-45 mins)</option>
                       <option value="1hour">In 1 hour</option>
                       <option value="2hours">In 2 hours</option>
                       <option value="3hours">In 3 hours</option>
@@ -772,14 +793,13 @@ function CheckoutContent() {
                   </div>
                   
                   <div>
-                    <label className="block text-sm font-bold text-ink-soft mb-2">Preferred Pickup Time</label>
+                    <label className="block text-sm font-bold text-ink-soft mb-2">Pickup Time *</label>
                     <select
                       value={orderData.deliveryTime || ''}
                       onChange={(e) => setOrderData(prev => ({ ...prev, deliveryTime: e.target.value }))}
                       className="w-full p-4 border-2 border-gold-300 rounded-card focus:ring-4 focus:ring-orange-100 focus:border-gold outline-none bg-white/80 h-14 text-ink font-bold"
                     >
-                      <option value="">Select pickup time</option>
-                      <option value="asap">As soon as possible (15-20 mins)</option>
+                                            <option value="asap">As soon as possible (15-20 mins)</option>
                       <option value="30mins">In 30 minutes</option>
                       <option value="1hour">In 1 hour</option>
                       <option value="2hours">In 2 hours</option>
@@ -857,7 +877,9 @@ function CheckoutContent() {
                           ? 'Checking delivery for that address…'
                           : quoteError
                             ? quoteError
-                            : 'Add something to your order to continue.'}
+                            : missingDetail
+                              ? missingDetail
+                              : 'Add something to your order to continue.'}
                   </div>
                 ) : (
                   <div className="text-center py-4 text-sand-700 text-sm">Loading payment form…</div>
