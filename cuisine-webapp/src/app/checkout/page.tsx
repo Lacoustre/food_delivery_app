@@ -309,23 +309,16 @@ function CheckoutContent() {
   // forever, each with a pending_orders row the webhook could later have
   // turned into a duplicate.
   //
-  // It also now requires the details validateBeforePay() asks for. Those were
-  // checked only when the Pay button was pressed, so a customer with no phone
-  // number on file — which is every customer, since signup does not collect
-  // one — saw a full card form, typed their card in, pressed Pay and got a
-  // refusal. Nothing reached Stripe, so from the kitchen's side the attempt
-  // was invisible; from theirs, card payment was broken. Gate the form on
-  // them instead, the way the delivery address is already gated.
-  const missingDetail =
-    !orderData.customerInfo.name || !orderData.customerInfo.phone
-      ? 'Enter your name and phone number to continue.'
-      : !orderData.deliveryTime
-        ? `Choose a ${orderData.orderType === 'delivery' ? 'delivery' : 'pickup'} time to continue.`
-        : null
-
+  // Deliberately NOT gated on the customer's name, phone or chosen time.
+  // Gating on them hid the card form from every customer at once: signup
+  // never collects a phone number, so profiles.phone is null for all of them
+  // and the prefilled box is always empty. From 2026-12-15 to 2026-12-18 that
+  // left everyone at checkout with no card field and no Pay button, and the
+  // restaurant took no orders at all. Those details are checked instead by
+  // validateBeforePay(), which runs before confirmPayment — so a missing one
+  // still cannot result in a charge, which was the only real requirement.
   const readyToPay =
     orderData.paymentMethod === 'card' &&
-    !missingDetail &&
     total > 0 && (orderData.orderType !== 'delivery' || (!!quoteAddress && !quoteError && !quoting))
 
   useEffect(() => {
@@ -607,14 +600,32 @@ function CheckoutContent() {
    * collect. Running them after payment meant a customer could be charged and
    * then have their order abandoned by the browser.
    */
+  //
+  // Each refusal takes the customer to the field it is about. The message
+  // alone appears under the card form, which on a phone is a long way from
+  // the empty box it is complaining about.
+  const revealField = (id: string) => {
+    const el = document.getElementById(id)
+    if (!el) return
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    window.setTimeout(() => el.focus({ preventScroll: true }), 400)
+  }
+
   const validateBeforePay = (): string | null => {
-    if (!orderData.customerInfo.name || !orderData.customerInfo.phone) {
-      return 'Please fill in your name and phone number before paying.'
+    if (!orderData.customerInfo.name) {
+      revealField('customer-name')
+      return 'Please add your name above before paying.'
+    }
+    if (!orderData.customerInfo.phone) {
+      revealField('customer-phone')
+      return 'Please add a phone number above before paying — the kitchen needs it to reach you about this order.'
     }
     if (orderData.orderType === 'delivery' && !orderData.deliveryAddress) {
+      revealField('delivery-address')
       return 'Please provide a delivery address before paying.'
     }
     if (!orderData.deliveryTime) {
+      revealField('order-time')
       return 'Please choose a pickup or delivery time before paying.'
     }
     return null
@@ -687,8 +698,9 @@ function CheckoutContent() {
               </h3>
               <div className="grid md:grid-cols-2 gap-6">
                 <div>
-                  <label className="block text-sm font-bold text-ink-soft mb-2">Full Name *</label>
+                  <label htmlFor="customer-name" className="block text-sm font-bold text-ink-soft mb-2">Full Name *</label>
                   <input
+                    id="customer-name"
                     type="text"
                     value={orderData.customerInfo.name}
                     onChange={(e) => setOrderData(prev => ({
@@ -701,8 +713,9 @@ function CheckoutContent() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-bold text-ink-soft mb-2">Phone Number *</label>
+                  <label htmlFor="customer-phone" className="block text-sm font-bold text-ink-soft mb-2">Phone Number *</label>
                   <input
+                    id="customer-phone"
                     type="tel"
                     value={orderData.customerInfo.phone}
                     onChange={(e) => setOrderData(prev => ({
@@ -758,6 +771,7 @@ function CheckoutContent() {
                       </button>
                     </div>
                     <textarea
+                      id="delivery-address"
                       value={orderData.deliveryAddress || ''}
                       onChange={(e) => setOrderData(prev => ({ ...prev, deliveryAddress: e.target.value }))}
                       className="w-full p-4 border-2 border-gold-300 rounded-card focus:ring-4 focus:ring-orange-100 focus:border-gold outline-none bg-white/80 min-h-[120px] text-ink font-bold"
@@ -797,6 +811,7 @@ function CheckoutContent() {
                   <div>
                     <label className="block text-sm font-bold text-ink-soft mb-2">Delivery Time *</label>
                     <select
+                      id="order-time"
                       value={orderData.deliveryTime || ''}
                       onChange={(e) => setOrderData(prev => ({ ...prev, deliveryTime: e.target.value }))}
                       className="w-full p-4 border-2 border-gold-300 rounded-card focus:ring-4 focus:ring-orange-100 focus:border-gold outline-none bg-white/80 h-14 text-ink font-bold"
@@ -826,6 +841,7 @@ function CheckoutContent() {
                   <div>
                     <label className="block text-sm font-bold text-ink-soft mb-2">Pickup Time *</label>
                     <select
+                      id="order-time"
                       value={orderData.deliveryTime || ''}
                       onChange={(e) => setOrderData(prev => ({ ...prev, deliveryTime: e.target.value }))}
                       className="w-full p-4 border-2 border-gold-300 rounded-card focus:ring-4 focus:ring-orange-100 focus:border-gold outline-none bg-white/80 h-14 text-ink font-bold"
@@ -908,9 +924,7 @@ function CheckoutContent() {
                           ? 'Checking delivery for that address…'
                           : quoteError
                             ? quoteError
-                            : missingDetail
-                              ? missingDetail
-                              : 'Add something to your order to continue.'}
+                            : 'Add something to your order to continue.'}
                   </div>
                 ) : (
                   <div className="text-center py-4 text-sand-700 text-sm">Loading payment form…</div>
