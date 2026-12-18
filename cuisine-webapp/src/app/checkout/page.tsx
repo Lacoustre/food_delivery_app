@@ -886,7 +886,10 @@ function CheckoutContent() {
                 >
                   <CreditCard className="w-6 h-6 mx-auto mb-2 text-gold" />
                   <div className="font-bold text-ink">Card Payment</div>
-                  <div className="text-xs text-sand-700 mt-1">Credit, Debit, Amazon Pay, Klarna & more</div>
+                  {/* Said "Amazon Pay, Klarna & more" while the intent takes
+                      cards only, so it advertised methods that could not
+                      complete. */}
+                  <div className="text-xs text-sand-700 mt-1">Credit, debit, Apple Pay & Google Pay</div>
                 </button>
                 {/* Cash was removed on 2026-10-16: of seven cash pickup
                     orders, not one was collected, while the kitchen had

@@ -155,25 +155,27 @@ export async function POST(request: NextRequest) {
       paymentIntent = await stripe.paymentIntents.create({
         amount: Math.round(total * 100),
         currency,
-        automatic_payment_methods: {
-          enabled: true,
-          // Cards and the wallets built on them (Apple Pay, Google Pay, Link)
-          // finish on this page. Cash App Pay, Klarna and the rest send the
-          // customer off to another site and back, which needs a return_url —
-          // without one Stripe refuses the confirmation outright:
-          //   "You must provide a `return_url` when confirming a PaymentIntent
-          //    with the payment method type cashapp."
-          // and the customer simply cannot pay.
-          //
-          // A return_url is not enough on its own either: checkout calls
-          // /api/create-order immediately after confirmPayment, in this tab.
-          // A customer sent away and returned lands on a fresh page that never
-          // runs that step, so the order would exist only once the Stripe
-          // webhook rescued it — no confirmation screen, no immediate receipt.
-          //
-          // The restaurant takes card only, so offer only what completes here.
-          allow_redirects: 'never'
-        },
+        // Cards only, named explicitly.
+        //
+        // automatic_payment_methods with allow_redirects: 'never' was meant to
+        // do this, and does filter the top-level list — but it leaves Link
+        // enabled, and Link carries its own menu inside the payment form. On
+        // 2026-12-18 the live checkout offered Card, Bank and "Klarna, powered
+        // by Link". Choosing Bank and pressing Pay answered "No account
+        // connected" and went no further: that customer could not pay at all,
+        // with no explanation and nothing reaching the kitchen.
+        //
+        // The same trap as Cash App in November. Anything that leaves this
+        // page needs a return_url, and a customer sent away and returned lands
+        // on a fresh page that never calls /api/create-order — so the order
+        // would exist only if the Stripe webhook rescued it, with no
+        // confirmation screen and no receipt. The restaurant takes card only;
+        // offer only what finishes here.
+        //
+        // Apple Pay and Google Pay still appear where the device supports
+        // them: they are wallets carried on the card type, not methods of
+        // their own.
+        payment_method_types: ['card'],
         metadata: { supabase_user_id: caller.uid }
       })
     }
